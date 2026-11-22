@@ -1,8 +1,8 @@
 // 球面投影（Wikipedia風出力の正射図法）のユニットテスト。実行: `npm test`（= `node --test`）
 //
-// 半球クリップは過去に 2 度、塗りが反転している（AGENT.md「球面投影の半球クリッピングで
-// 地平線弧が欠落」「地平線弧の向き誤りによる塗りの反転」）。ここでは個々の式の値より、
-// 「クリップ結果を円盤上で塗った領域が、球面上の真の領域を正射投影したものと一致する」ことを
+// 半球クリップは過去に 3 度、塗りが反転している（AGENT.md「球面投影の半球クリッピングで
+// 地平線弧が欠落」「地平線弧の向き誤りによる塗りの反転」「視点の経度 0 で継ぎ目に接する面の塗りが反転」）。
+// ここでは個々の式の値より、「クリップ結果を円盤上で塗った領域が、球面上の真の領域を正射投影したものと一致する」ことを
 // 主に確かめる。真値は円盤上の格子点を球面へ逆投影し、経緯度で領域の内外を判定して求める
 // （clipPolygonToHemisphere とは独立した計算）。
 "use strict";
@@ -402,6 +402,44 @@ test("極を囲む輪（巻き数 ±1）: 小さい側の球冠を塗る（向�
   }
 });
 
+// 経度 ±180 の継ぎ目で切った矩形の西と東のピース（実データでは継ぎ目をまたぐ地物がこう分かれる）。
+const SEAM_WEST = [[-180, -30], [-60, -30], [-60, 30], [-180, 30]];
+const SEAM_EAST = [[60, -30], [180, -30], [180, 30], [60, 30]];
+const inSeamWest = (lon, lat) => lon <= -60 && lat >= -30 && lat <= 30;
+const inSeamEast = (lon, lat) => lon >= 60 && lat >= -30 && lat <= 30;
+
+test("視点の経度 0: 真裏の点が継ぎ目に乗っても、継ぎ目に接する面の塗りは反転しない", () => {
+  // 選択なしの既定の視点は (0, 0)（index.html の currentCenter = {x: 1, y: 0, z: 0}）。
+  // 直す前は西のピースの塗りが反転し、円盤の 99.9% が食い違っていた。
+  // (0, 20) は真裏が辺の途中、(0, 30) は真裏が頂点 (-180, 30) にちょうど乗る。
+  for (const [lon, lat] of [[0, 0], [0, 20], [0, 30], [0, -10]]) {
+    const rot = rotationAt(lon, lat);
+    for (const [name, ring, truth] of [["西", SEAM_WEST, inSeamWest], ["東", SEAM_EAST, inSeamEast]]) {
+      for (const order of [ring, ring.slice().reverse()]) {
+        const m = mismatchFraction(L.clipPolygonVectors(densifiedVectors(order), rot), truth, rot);
+        assert.ok(m < MAX_MISMATCH, `(${lon}, ${lat}) ${name}のピースの食い違い ${(m * 100).toFixed(2)}%`);
+      }
+    }
+  }
+  // 極を囲む輪（巻き数 ±1）も、真裏の点が継ぎ目の経線に乗る。
+  const rot = rotationAt(0, 0);
+  for (const reverse of [false, true]) {
+    const vectors = polarRing(() => 60, reverse);
+    const m = mismatchFraction(L.clipPolygonVectors(vectors, rot), (lon, lat) => lat >= 60, rot);
+    assert.ok(m < MAX_MISMATCH, `北の球冠 reverse=${reverse} の食い違い ${(m * 100).toFixed(2)}%`);
+  }
+});
+
+test("真裏の点が継ぎ目以外の辺にちょうど乗ると塗りが反転する — 既知の制約", () => {
+  // これは「正しい結果」ではない。(-90°, -30°) から見ると真裏 (90°, 30°) が東のピースの上辺の上に乗り、
+  // 真裏の点の内外判定と地平線弧の回転角が食い違う。buildRotation がずらすのは継ぎ目（経度 ±180 ちょうどに
+  // 揃えた辺）だけで、ほかの辺は浮動小数の座標が厳密に一致しないと起きないため直していない。
+  // クリップ側を直してこれも正しくなったなら、このテストと AGENT.md を書き換えること。
+  const rot = rotationAt(-90, -30);
+  const m = mismatchFraction(L.clipPolygonVectors(densifiedVectors(SEAM_EAST), rot), inSeamEast, rot);
+  assert.ok(m > 0.9, `食い違い ${(m * 100).toFixed(1)}%（記録時 99.9%）`);
+});
+
 test("無作為な視点 × いろいろな形で、塗りが真値と一致する", () => {
   let seed = 7;
   const rnd = () => {
@@ -459,7 +497,8 @@ test("buildGraticulePath: 経緯線はすべて円盤の中、赤道から見た
     coords.forEach((p) => assert.ok(Math.hypot(p.x, p.y) <= 1 + 1e-5, `(${p.x}, ${p.y})`));
   }
   const d = L.buildGraticulePath(rotationAt(0, 0));
-  const meridian = d.split("M").find((part) => part.startsWith("0.00000 1.00000") || part.startsWith("0.00000 -1.00000"));
+  // 視点の経度 0 は buildRotation が 1e-9 だけずらすので、x は "-0.00000" と出ることがある。
+  const meridian = d.split("M").find((part) => /^-?0\.00000 -?1\.00000 L-?0\.00000 /.test(part));
   assert.ok(meridian, "経度 0 度の経線が円盤の上端または下端から始まる");
   pathCoords(`M${meridian}`).forEach((p) => assert.equal(Math.abs(p.x), 0));
 });

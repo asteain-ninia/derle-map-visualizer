@@ -2633,8 +2633,9 @@
   //   - 球面上の点は単位ベクトル {x, y, z}（lonLatDegToVector）。経緯度はラジアン（vectorToLonLat）。
   //   - buildRotation(視点) で回すと視点が回転後 z = 1 に来る。z >= 0 が見えている半球。
   //   - 投影座標は projectRotated（x = 回転後 y, y = 回転後 x）。単位円盤 [-1, 1]² に収まり、北が上・東が右。
-  // 過去に 2 度、塗りが反転している（AGENT.md「球面投影の半球クリッピングで地平線弧が欠落」
-  // 「地平線弧の向き誤りによる塗りの反転」）。触るときは test/sphere.test.js を通すこと。
+  // 過去に 3 度、塗りが反転している（AGENT.md「球面投影の半球クリッピングで地平線弧が欠落」
+  // 「地平線弧の向き誤りによる塗りの反転」「視点の経度 0 で継ぎ目に接する面の塗りが反転」）。
+  // 触るときは test/sphere.test.js を通すこと。
 
   function degToRad(deg) {
     return (deg * Math.PI) / 180;
@@ -2726,8 +2727,20 @@
     return out;
   }
 
+  // 視点の経度がこれより 0 に近いときは、この角度（ラジアン）だけ経度をずらす。
+  // 視点の経度が 0 だと真裏の点が経度 ±180 の継ぎ目に乗る。継ぎ目の点は mapPointToVector で
+  // 経度 ±180 ちょうどに揃えてあるので、継ぎ目に接する面では真裏の点が辺の上に来る。
+  // 辺の上の点では、真裏の点の内外判定（containsBackPoint）と地平線弧の回転角（基準半直線を
+  // 横切る向き）が別々に決まって食い違い、面の塗りが反転する（選択なしの既定の視点 (0, 0) で発生）。
+  // 1e-9 は描画の座標（小数 5 桁）に現れない大きさで、継ぎ目の辺との区別には十分足りる。
+  // 継ぎ目以外の辺に真裏の点がちょうど乗る場合は直していない（浮動小数の座標が厳密に一致する
+  // ことが必要で、地図データでは起きない）。
+  const SEAM_VIEW_NUDGE = 1e-9;
+
   function buildRotation(centerVec) {
-    const { lon, lat } = vectorToLonLat(centerVec);
+    const ll = vectorToLonLat(centerVec);
+    const lat = ll.lat;
+    const lon = Math.abs(ll.lon) < SEAM_VIEW_NUDGE ? (ll.lon < 0 ? -SEAM_VIEW_NUDGE : SEAM_VIEW_NUDGE) : ll.lon;
     return {
       cosLon: Math.cos(lon),
       sinLon: Math.sin(lon),

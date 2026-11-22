@@ -891,7 +891,10 @@
           d = item.getAttribute("d") || "";
         } else if (tag === "polygon" || tag === "polyline") {
           const pts = (item.getAttribute("points") || "").trim();
-          if (pts) d = "M" + pts.split(/\s+/).join(" L") + " Z";
+          // M の後の座標対は暗黙の L なので、"x,y x,y" でも "x y x y" でもそのまま path になる
+          // （gimoza.js の陸地マスクと同じ組み方）。空白で区切って L を挟むと "x y x y" が
+          // "Mx Ly Lx Ly" と組まれて崩れ、Path2D が受け付けずに陸地が面積に入らなかった。
+          if (pts) d = `M${pts} Z`;
         } else if (tag === "rect") {
           const rx = parseFloat(item.getAttribute("x")) || 0;
           const ry = parseFloat(item.getAttribute("y")) || 0;
@@ -1322,11 +1325,14 @@
 
       const landPaths = buildLandPaths(rotation);
       const landPath = landPaths.join(" ");
-      const allPolygonsPath = allPolygonPaths.join(" ");
-      const selectedPath = selectedPolygonPaths.join(" ");
+      // mask と clipPath には地物ごとに別の <path> を置く（重なりは和になる）。全地物を 1 本の path に
+      // つなぐと、既定の nonzero では輪の向きが逆の地物どうしが重なった所の巻き数が 0 になって抜ける。
+      // 面の輪の向きは揃っておらず（BUR080809 で領有関係 39 組のうち 11 組が国と島で逆向き）、
+      // 選んだ国が領有する島が選択の色にならなかった。
+      const featurePaths = (paths, attrs) => paths.map((d) => `<path d="${d}"${attrs} />`).join("");
       const hasLand = landPath.length > 0;
-      const hasRegions = allPolygonsPath.length > 0;
-      const hasSelection = selectedPath.length > 0;
+      const hasRegions = allPolygonPaths.length > 0;
+      const hasSelection = selectedPolygonPaths.length > 0;
 
       const borderPath = state.graph
         ? buildEdgePath(
@@ -1373,7 +1379,7 @@
       if (hasRegions) {
         svgParts.push('<mask id="wikiRegionSeaMask" maskUnits="userSpaceOnUse" x="-1" y="-1" width="2" height="2">');
         svgParts.push('<rect x="-1" y="-1" width="2" height="2" fill="black" />');
-        svgParts.push(`<path d="${allPolygonsPath}" fill="white" />`);
+        svgParts.push(featurePaths(allPolygonPaths, ' fill="white"'));
         if (hasLand) {
           svgParts.push(`<path d="${landPath}" fill="black" fill-rule="evenodd" />`);
         }
@@ -1381,10 +1387,10 @@
       }
 
       if (hasSelection) {
-        svgParts.push(`<clipPath id="wikiSelectedClip"><path d="${selectedPath}" /></clipPath>`);
+        svgParts.push(`<clipPath id="wikiSelectedClip">${featurePaths(selectedPolygonPaths, "")}</clipPath>`);
         svgParts.push('<mask id="wikiSelectedSeaMask" maskUnits="userSpaceOnUse" x="-1" y="-1" width="2" height="2">');
         svgParts.push('<rect x="-1" y="-1" width="2" height="2" fill="black" />');
-        svgParts.push(`<path d="${selectedPath}" fill="white" />`);
+        svgParts.push(featurePaths(selectedPolygonPaths, ' fill="white"'));
         if (hasLand) {
           svgParts.push(`<path d="${landPath}" fill="black" fill-rule="evenodd" />`);
         }
